@@ -9,6 +9,7 @@
 mod account_id;
 mod amount;
 mod datetime;
+mod general_ledger;
 mod journal_entry;
 mod ledger;
 mod memo;
@@ -18,6 +19,9 @@ mod validation;
 pub use account_id::{AccountId, AccountIdError};
 pub use amount::{Amount, AmountError};
 pub use datetime::{CommittedAt, NormalizationError, TransactionAt};
+pub use general_ledger::{
+    AccountLedgerPage, GeneralLedger, GeneralLedgerError, LedgerPosting, LedgerPostingSide,
+};
 pub use journal_entry::{JournalEntry, JournalEntryBuilder, JournalLine, ValidatedJournalEntry};
 pub use ledger::{JournalEntryRecord, Ledger, LedgerError};
 pub use memo::{Memo, MemoError};

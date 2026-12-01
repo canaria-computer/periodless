@@ -73,36 +73,37 @@ Periodless
 
 ### 基本ドメイン用語の標準対訳
 
-| 日本語用語          | 型・トレイト名 (`UpperCamelCase`)    | 変数・メソッド名 (`snake_case`)        | 備考                                         |
-| :------------------ | :----------------------------------- | :------------------------------------- | :------------------------------------------- |
-| 仕訳                | `JournalEntry`                       | `journal_entry`                        | 貸借一致する一単位の会計記録                 |
-| 仕訳行（貸借要素）  | `JournalLine` / `EntryLine`          | `journal_line` / `entry_line`          | 勘定科目と金額の組                           |
-| 借方                | `Debit`                              | `debit`                                | 左側要素                                     |
-| 貸方                | `Credit`                             | `credit`                               | 右側要素                                     |
-| 勘定科目            | `Account`                            | `account`                              | 詳細は `docs/勘定科目一覧/` を参照           |
-| 勘定区分（5要素）   | `AccountCategory`                    | `account_category`                     | 資産・負債・純資産・収益・費用               |
-| 資産                | `Asset`                              | `asset`                                | 定位置: 借方 (`Debit`)                       |
-| 負債                | `Liability`                          | `liability`                            | 定位置: 貸方 (`Credit`)                      |
-| 純資産（資本）      | `Equity`                             | `equity`                               | 定位置: 貸方 (`Credit`)                      |
-| 収益                | `Revenue`                            | `revenue`                              | 定位置: 貸方 (`Credit`)                      |
-| 費用                | `Expense`                            | `expense`                              | 定位置: 借方 (`Debit`)                       |
-| 金額                | `Amount` / `Money`                   | `amount`                               | 浮動小数点 (`f32`/`f64`) は使用禁止          |
-| 伝票                | `Slip`                               | `slip`                                 | 仕訳を生成する原憑記録                       |
-| 仕訳帳              | `GeneralJournal`                     | `general_journal`                      | 記帳順の仕訳ビュー                           |
-| 総勘定元帳          | `GeneralLedger`                      | `general_ledger`                       | 勘定科目別の元帳ビュー                       |
-| 試算表              | `TrialBalance`                       | `trial_balance`                        | 合計・残高試算表ビュー                       |
-| 損益計算書 (P/L)    | `IncomeStatement`                    | `income_statement`                     | 指定期間の経営成績ビュー                     |
-| 貸借対照表 (B/S)    | `BalanceSheet`                       | `balance_sheet`                        | 指定基準日時の財政状態ビュー                 |
-| 開始残高            | `OpeningBalance`                     | `opening_balance`                      | 帳簿開始時のみ許容される初期仕訳             |
-| 訂正仕訳 / 取消仕訳 | `CorrectingEntry` / `ReversingEntry` | `correcting_entry` / `reversing_entry` | 既存事実を上書きせず追記で修正する仕訳       |
-| 決算整理仕訳        | `AdjustingEntry`                     | `adjusting_entry`                      | 経過勘定・減価償却・引当金・売上原価等の整理 |
-| 決算振替仕訳        | `ClosingEntry`                       | `closing_entry`                        | 損益勘定・繰越利益剰余金への振替             |
-| 取引日時            | `TransactionAt`                      | `transaction_at`                       | 仕訳が表す取引の発生日時（過去可）           |
-| コミット日時        | `CommittedAt`                        | `committed_at`                         | 台帳への追記日時（直近と等しいか増加）       |
-| 適用通信欄          | `Memo`                               | `memo`                                 | 任意のUTF-8文章                              |
-| 台帳                | `Ledger`                             | `ledger`                               | 追記専用の仕訳記録集約                       |
-| 前レコードハッシュ  | —                                    | `previous_record_hash`                 | 直前レコードのBLAKE3ハッシュ（初期値ゼロ）   |
-| レコードハッシュ    | `RecordHash`                         | `record_hash`                          | 仕訳レコードのBLAKE3ハッシュ（32バイト）     |
+| 日本語用語          | 型・トレイト名 (`UpperCamelCase`)    | 変数・メソッド名 (`snake_case`)        | 備考                                               |
+| :------------------ | :----------------------------------- | :------------------------------------- | :------------------------------------------------- |
+| 仕訳                | `JournalEntry`                       | `journal_entry`                        | 貸借一致する一単位の会計記録                       |
+| 仕訳行（貸借要素）  | `JournalLine` / `EntryLine`          | `journal_line` / `entry_line`          | 勘定科目と金額の組                                 |
+| 借方                | `Debit`                              | `debit`                                | 左側要素                                           |
+| 貸方                | `Credit`                             | `credit`                               | 右側要素                                           |
+| 勘定科目            | `Account`                            | `account`                              | 詳細は `docs/勘定科目一覧/` を参照                 |
+| 勘定区分（5要素）   | `AccountCategory`                    | `account_category`                     | 資産・負債・純資産・収益・費用                     |
+| 資産                | `Asset`                              | `asset`                                | 定位置: 借方 (`Debit`)                             |
+| 負債                | `Liability`                          | `liability`                            | 定位置: 貸方 (`Credit`)                            |
+| 純資産（資本）      | `Equity`                             | `equity`                               | 定位置: 貸方 (`Credit`)                            |
+| 収益                | `Revenue`                            | `revenue`                              | 定位置: 貸方 (`Credit`)                            |
+| 費用                | `Expense`                            | `expense`                              | 定位置: 借方 (`Debit`)                             |
+| 金額                | `Amount` / `Money`                   | `amount`                               | 浮動小数点 (`f32`/`f64`) は使用禁止                |
+| 伝票                | `Slip`                               | `slip`                                 | 仕訳を生成する原憑記録                             |
+| 仕訳帳              | `GeneralJournal`                     | `general_journal`                      | 記帳順の仕訳ビュー                                 |
+| 総勘定元帳          | `GeneralLedger`                      | `general_ledger`                       | 勘定科目別の元帳ビュー                             |
+| 試算表              | `TrialBalance`                       | `trial_balance`                        | 合計・残高試算表ビュー                             |
+| 損益計算書 (P/L)    | `IncomeStatement`                    | `income_statement`                     | 指定期間の経営成績ビュー                           |
+| 貸借対照表 (B/S)    | `BalanceSheet`                       | `balance_sheet`                        | 指定基準日時の財政状態ビュー                       |
+| 開始残高            | `OpeningBalance`                     | `opening_balance`                      | 帳簿開始時のみ許容される初期仕訳                   |
+| 訂正仕訳 / 取消仕訳 | `CorrectingEntry` / `ReversingEntry` | `correcting_entry` / `reversing_entry` | 既存事実を上書きせず追記で修正する仕訳             |
+| 決算整理仕訳        | `AdjustingEntry`                     | `adjusting_entry`                      | 経過勘定・減価償却・引当金・売上原価等の整理       |
+| 決算振替仕訳        | `ClosingEntry`                       | `closing_entry`                        | 損益勘定・繰越利益剰余金への振替                   |
+| 取引日時            | `TransactionAt`                      | `transaction_at`                       | 仕訳が表す取引の発生日時（過去可）                 |
+| コミット日時        | `CommittedAt`                        | `committed_at`                         | 台帳への追記日時（直近と等しいか増加）             |
+| 適用通信欄          | `Memo`                               | `memo`                                 | 任意のUTF-8文章                                    |
+| 台帳                | `Ledger`                             | `ledger`                               | 追記専用の仕訳記録集約                             |
+| 前レコードハッシュ  | —                                    | `previous_record_hash`                 | 直前レコードのBLAKE3ハッシュ（初期値ゼロ）         |
+| レコードハッシュ    | `RecordHash`                         | `record_hash`                          | 仕訳レコードのBLAKE3ハッシュ（32バイト）           |
+| 取引ID（仕丁）      | `RecordHash`                         | `record_hash`                          | 元の仕訳レコードのレコードハッシュをそのまま用いる |
 
 ### 勘定科目の日英対訳・64bit ID リファレンス
 
