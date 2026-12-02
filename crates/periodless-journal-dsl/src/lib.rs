@@ -20,12 +20,19 @@
 //! ```
 
 mod amount_overflow;
+mod datetime;
 mod description;
+mod general_journal;
+mod general_journal_error;
+mod general_journal_grammar;
 mod grammar;
 mod printer;
 mod syntax_error;
 
 pub use amount_overflow::AmountOverflow;
+pub use datetime::{DateTimeNotation, ResolvedDateTime};
 pub use description::{DescribedDetail, DescribedLine, JournalEntryDescription};
+pub use general_journal::{DatedJournalEntry, GeneralJournalDescription, LineRemark};
+pub use general_journal_error::{GeneralJournalSyntaxError, GeneralJournalSyntaxViolation};
 pub use printer::JournalEntryPrinter;
 pub use syntax_error::{SyntaxError, SyntaxViolation};
