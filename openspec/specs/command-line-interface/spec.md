@@ -1,6 +1,7 @@
 # command-line-interface Specification
 
 ## Purpose
+
 この能力は、Rustコードを直接記述せずに仕訳DSLを解析・検証・正規化できるコマンドライン入口を提供し、手作業とCIの両方から既存の会計コアおよびDSL仕様を利用可能にする。
 
 ## Requirements
