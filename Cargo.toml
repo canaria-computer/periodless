@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/periodless-core", "crates/periodless-journal-dsl"]
+members = [
+    "crates/periodless-core",
+    "crates/periodless-journal-dsl",
+    "crates/periodless-cli",
+]
 resolver = "3"
 
 [workspace.package]
@@ -12,3 +16,4 @@ pest_derive = "2.8"
 unicode-width = "0.2"
 hifitime = "=4.3.2"
 blake3 = "1"
+clap = { version = "4.5", features = ["derive"] }
