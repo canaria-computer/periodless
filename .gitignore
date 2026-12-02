@@ -263,3 +263,10 @@ $RECYCLE.BIN/
 # End of https://www.toptal.com/developers/gitignore/api/macos,linux,windows,rust,rust-analyzer,node,go
 
 *.pdf
+
+# graphify 解析成果物（再生成可能な生成物）
+graphify-out/
+
+# エージェントセッションの作業ファイル
+HANDOFF.md
+context.md
