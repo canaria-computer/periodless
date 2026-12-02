@@ -288,3 +288,20 @@ PR がマージ不能になります）。
 また、Rust 検証ワークフローには `paths`
 フィルタを設定しません。パスで起動を絞ると、ドキュメントのみを変更した PR
 で必須チェックが未実行のまま保留され、マージがブロックされるためです。
+
+### Renovate による依存関係管理
+
+依存関係（Cargo・GitHub Actions）の更新は、ルートの `renovate.json` を設定として
+Renovate App（または同等の実行主体）が Pull Request
+として提案します。運用方針は次のとおりです。
+
+- **リリースエイジング**: `minimumReleaseAge: "24 hours"`
+  により、リリース後24時間を経過しないバージョンは提案されません。
+- **自動マージ**: 更新 PR は必須チェック（`cargo test` / `cargo clippy` /
+  `cargo fmt --check` / `deno fmt --check`）の成功後に `platformAutomerge`
+  で自動マージされます （`automergeType: "pr"` のため、`main`
+  への直接pushは行われません）。
+- **前提**: Renovate App の有効化はリポジトリ管理者が GitHub
+  側で行います。設定ファイルを変更しただけでは Renovate
+  の稼働完了とみなしません。初回は Dependency Dashboard と更新 PR
+  の作成を確認してください。
