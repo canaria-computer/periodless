@@ -1,9 +1,11 @@
 ci:
-  - changed-file:
-    - ".github/workflows/**"
-    - ".github/labeler.yml"
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/workflows/**"
+          - ".github/labeler.yml"
 
 docs:
-  - changed-file:
-    - "docs/**"
-    - "**/*.md"
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "**/*.md"
