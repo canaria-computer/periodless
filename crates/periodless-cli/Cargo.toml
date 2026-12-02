@@ -1,0 +1,12 @@
+[package]
+name = "periodless-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "periodless"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+periodless-journal-dsl = { path = "../periodless-journal-dsl" }

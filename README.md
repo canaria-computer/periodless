@@ -232,3 +232,27 @@ interface、trait、module、crateは、意味のある境界を作るか、有�
 ## 開発方針
 
 最小限の有用なクレートから始め、あらかじめ大きなアプリケーションフレームワークを設計するのではなく、会計モデルから徐々に成長させます。
+
+## CLI
+
+仕訳DSLの解析・検証・整形は `periodless`
+CLIから実行できます。入力ファイルを省略するか `-`
+を指定した場合は標準入力を読み込みます。
+
+```bash
+# 構文を解析する
+cargo run -p periodless-cli -- parse journal.txt
+
+# 既存のDSL検証規則を実行する
+cargo run -p periodless-cli -- validate journal.txt
+
+# 正規化した仕訳を出力する
+cargo run -p periodless-cli -- print journal.txt
+
+# パイプから読み込む
+cat journal.txt | cargo run -p periodless-cli -- validate
+```
+
+終了コードは、成功が `0`、構文・検証エラーが `2`、ファイル読込などの実行エラーが
+`1` です。 警告は標準エラー出力へ表示されますが、検証違反がなければ終了コードは
+`0` です。
