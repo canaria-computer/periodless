@@ -1,0 +1,38 @@
+general_journal = { SOI ~ blank_line* ~ (transaction ~ blank_line*)+ ~ EOI }
+
+transaction = { dated_line ~ continuation_line* }
+
+dated_line = { datetime ~ (hspace+ ~ detail_line_body)? ~ hspace* ~ comment? ~ newline }
+continuation_line = { hspace* ~ !date ~ detail_line_body ~ hspace* ~ comment? ~ newline }
+blank_line = { hspace* ~ comment? ~ newline }
+
+detail_line_body = { both_sides | debit_only | credit_only }
+both_sides = { debit ~ hspace* ~ "/" ~ hspace* ~ credit }
+debit_only = { debit ~ hspace* ~ "/" }
+credit_only = { "/" ~ hspace* ~ credit }
+
+debit = { detail }
+credit = { detail }
+
+detail       = ${ account_name ~ hspace+ ~ amount ~ &detail_end }
+account_name = @{ chunk ~ (hspace+ ~ !(amount ~ &detail_end) ~ chunk)* }
+chunk        = @{ (!("/" | "#" | hspace | newline) ~ ANY)+ }
+detail_end   = { hspace* ~ ("/" | "#" | newline | EOI) }
+
+amount       = @{ ASCII_DIGIT ~ (separator* ~ ASCII_DIGIT)* }
+separator    = { !ASCII_DIGIT ~ amount_ascii }
+amount_ascii = { !("/" | "#" | hspace | newline) ~ '\x00'..'\x7f' }
+
+datetime = { date ~ (hspace+ ~ time)? }
+date = { full_date | month_day | all_omitted | day_only }
+full_date = @{ ASCII_DIGIT{4} ~ "-" ~ ASCII_DIGIT{2} ~ "-" ~ ASCII_DIGIT{2} }
+month_day = @{ ASCII_DIGIT{2} ~ "-" ~ ASCII_DIGIT{2} }
+all_omitted = { "-----" }
+day_only = { "---" ~ ASCII_DIGIT{2} }
+time = @{ ASCII_DIGIT{2} ~ ":" ~ ASCII_DIGIT{2} ~ (":" ~ ASCII_DIGIT{2} ~ ("." ~ ASCII_DIGIT{1,9})?)? }
+
+comment = { "#" ~ comment_text }
+comment_text = @{ (!newline ~ ANY)* }
+
+hspace  = _{ !newline ~ WHITE_SPACE }
+newline = { "\r\n" | "\n" | "\u{000b}" | "\u{000c}" | "\r" | "\u{0085}" | "\u{2028}" | "\u{2029}" }

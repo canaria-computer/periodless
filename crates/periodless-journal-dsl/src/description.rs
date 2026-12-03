@@ -30,6 +30,13 @@ pub struct DescribedDetail {
 }
 
 impl DescribedDetail {
+    pub(crate) fn new(account_name: String, amount_expression: String) -> Self {
+        Self {
+            account_name,
+            amount_expression,
+        }
+    }
+
     /// 入力に現れたままの科目名。
     pub fn account_name(&self) -> &str {
         &self.account_name
