@@ -11,6 +11,12 @@ jobs:
     steps:
       - uses: actions/first-interaction@v3
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          issue-message: "Message that will be displayed on users' first issue"
-          pr-message: "Message that will be displayed on users' first pull request"
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          issue_message: >-
+            はじめまして！Issue をありがとうございます。
+            再現手順や期待する動作を添えていただけると助かります。
+            詳細は [CONTRIBUTING.md](https://github.com/canaria-computer/periodless/blob/main/CONTRIBUTING.md) をご覧ください。
+          pr_message: >-
+            初めての Pull Request をありがとうございます！
+            レビューしますので少しお待ちください。
+            詳細は [CONTRIBUTING.md](https://github.com/canaria-computer/periodless/blob/main/CONTRIBUTING.md) をご覧ください。
