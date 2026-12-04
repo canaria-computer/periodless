@@ -256,3 +256,22 @@ cat journal.txt | cargo run -p periodless-cli -- validate
 終了コードは、成功が `0`、構文・検証エラーが `2`、ファイル読込などの実行エラーが
 `1` です。 警告は標準エラー出力へ表示されますが、検証違反がなければ終了コードは
 `0` です。
+
+### 固定seedの仕訳シナリオ
+
+`crates/periodless-cli/tests/journal_scenarios.rs` は、算術レベルの弱いLCGをseed
+`0x5EED2026` で初期化し、貸借の関係を保ったまま15シナリオの金額を生成します。
+1回生成したサンプルは `examples/scenarios/` に保存しています。
+
+```bash
+# シナリオ1をCLIで検証する
+cargo run -p periodless-cli -- validate examples/scenarios/scenario-01.journal
+
+# シナリオ8を正規化して表示する
+cargo run -p periodless-cli -- print examples/scenarios/scenario-08.journal
+
+# 保存済み15シナリオを順番に検証する
+for file in examples/scenarios/*.journal; do
+  cargo run -p periodless-cli -- validate "$file" || exit $?
+done
+```
