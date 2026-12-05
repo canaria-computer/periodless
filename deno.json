@@ -10,7 +10,9 @@
     ],
     "exclude": [
       "target",
-      ".opencode/node_modules"
+      ".opencode/node_modules",
+      "examples/wasm-ts/pkg",
+      "examples/wasm-ts/pkg-web"
     ]
   }
 }

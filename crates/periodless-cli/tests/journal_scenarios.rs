@@ -246,7 +246,9 @@ fn 固定seedで生成した15シナリオをCLIで検証できる() {
 
     for scenario in scenarios() {
         let fixture_path = fixture_root.join(format!("scenario-{:02}.journal", scenario.number));
-        let fixture = std::fs::read_to_string(&fixture_path).expect("生成済みfixtureを読める");
+        let fixture = std::fs::read_to_string(&fixture_path)
+            .expect("生成済みfixtureを読める")
+            .replace("\r\n", "\n");
         assert_eq!(fixture, scenario.text, "scenario-{:02}", scenario.number);
 
         let output = run_validate(&scenario.text);
