@@ -1,0 +1,21 @@
+[package]
+name = "periodless-wasm"
+version.workspace = true
+edition.workspace = true
+description = "仕訳DSLと会計コアをTypeScriptから扱うためのWebAssemblyバインディング"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = { workspace = true }
+serde = { workspace = true }
+tsify = { workspace = true }
+periodless-core = { path = "../periodless-core" }
+periodless-journal-dsl = { path = "../periodless-journal-dsl" }
+
+[package.metadata.wasm-pack.profile.dev]
+wasm-opt = false
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
