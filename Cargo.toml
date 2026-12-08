@@ -3,6 +3,7 @@ members = [
     "crates/periodless-core",
     "crates/periodless-journal-dsl",
     "crates/periodless-cli",
+    "crates/periodless-wasm",
 ]
 resolver = "3"
 
@@ -17,3 +18,6 @@ unicode-width = "0.2"
 hifitime = "=4.3.2"
 blake3 = "1"
 clap = { version = "4.5", features = ["derive"] }
+wasm-bindgen = "0.2"
+serde = { version = "1", features = ["derive"] }
+tsify = { version = "0.5", default-features = false, features = ["js"] }
