@@ -104,6 +104,12 @@ Periodless
 | 前レコードハッシュ  | —                                    | `previous_record_hash`                 | 直前レコードのBLAKE3ハッシュ（初期値ゼロ）         |
 | レコードハッシュ    | `RecordHash`                         | `record_hash`                          | 仕訳レコードのBLAKE3ハッシュ（32バイト）           |
 | 取引ID（仕丁）      | `RecordHash`                         | `record_hash`                          | 元の仕訳レコードのレコードハッシュをそのまま用いる |
+| 附随情報            | `Supplement`                         | `supplement`                           | 仕訳に付与する付帯情報（メタデータレコード）       |
+| 暦日                | `CalendarDate`                       | `calendar_date`                        | 時刻とタイムゾーンを持たない暦上の日付             |
+| 割合                | `Rate`                               | `rate`                                 | 分子と分母の整数の比（約分済み）。浮動小数点禁止   |
+| 償却の基準          | `FixedAssetBasis`                    | `fixed_asset_basis`                    | 附随情報。固定資産の償却の算定の基準               |
+| 認識の基準          | `AccrualBasis`                       | `accrual_basis`                        | 附随情報。経過勘定項目の認識の算定の基準           |
+| 基準への記帳の参照  | `BasisPosting`                       | `basis_posting`                        | 附随情報。既存の基準への記帳を示す参照             |
 
 ### 勘定科目の日英対訳・64bit ID リファレンス
 

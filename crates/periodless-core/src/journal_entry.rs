@@ -1,6 +1,7 @@
 use crate::account_id::AccountId;
 use crate::amount::Amount;
 use crate::memo::Memo;
+use crate::supplement::Supplement;
 use crate::validation::ValidationError;
 use crate::{CommittedAt, TransactionAt};
 
@@ -70,10 +71,11 @@ fn is_normalized(lines: &[JournalLine]) -> bool {
 /// 検証済みの仕訳。
 ///
 /// [`JournalEntry::builder`] から構築し、`build()` が検証（貸借一致・明細の
-/// 妥当性・検証ルール2/3/4/6/7）と明細列の正規化を行う。明細列は正規化順
-/// （金額の降順、次いで勘定科目IDの降順）で保持し、等価性（`PartialEq` /
-/// `Eq`）とハッシュ（`Hash`）は保持順そのものに基づく。構築後は変更も削除も
-/// できない。
+/// 妥当性・附随情報の整合・検証ルール2/3/4/6/7）と明細列の正規化を行う。
+/// 明細列は正規化順（金額の降順、次いで勘定科目IDの降順）で保持し、等価性
+/// （`PartialEq` / `Eq`）とハッシュ（`Hash`）は保持順そのものに基づく。
+/// 付与された附随情報は付与順に保持し、内容と付与順は等価性とハッシュに
+/// 反映される。構築後は変更も削除もできない。
 ///
 /// # Examples
 ///
@@ -104,6 +106,7 @@ pub struct JournalEntry {
     debits: Vec<JournalLine>,
     credits: Vec<JournalLine>,
     memo: Option<Memo>,
+    supplements: Vec<Supplement>,
 }
 
 impl JournalEntry {
@@ -135,6 +138,11 @@ impl JournalEntry {
     /// 適用通信欄。未設定の場合は `None`。
     pub fn memo(&self) -> Option<&Memo> {
         self.memo.as_ref()
+    }
+
+    /// 附随情報の列（付与順）。付与されていない場合は空。
+    pub fn supplements(&self) -> &[Supplement] {
+        &self.supplements
     }
 
     /// 明細列が正規化順であるかどうか（台帳の検証用）。
@@ -173,6 +181,7 @@ pub struct JournalEntryBuilder {
     debits: Vec<JournalLine>,
     credits: Vec<JournalLine>,
     memo: Option<Memo>,
+    supplements: Vec<Supplement>,
 }
 
 impl JournalEntryBuilder {
@@ -203,6 +212,12 @@ impl JournalEntryBuilder {
     /// 適用通信欄を設定する。
     pub fn memo(mut self, memo: Memo) -> Self {
         self.memo = Some(memo);
+        self
+    }
+
+    /// 附随情報を付与する。付与した順に保持される。
+    pub fn supplement(mut self, supplement: Supplement) -> Self {
+        self.supplements.push(supplement);
         self
     }
 
@@ -251,6 +266,13 @@ impl JournalEntryBuilder {
             errors.push(ValidationError::SelfTransaction);
         }
 
+        crate::supplement::collect_supplement_violations(
+            &self.supplements,
+            &debits,
+            &credits,
+            &mut errors,
+        );
+
         if !errors.is_empty() {
             return Err(crate::ValidationErrors::new(errors));
         }
@@ -268,6 +290,7 @@ impl JournalEntryBuilder {
             debits,
             credits,
             memo: self.memo,
+            supplements: self.supplements,
         };
 
         Ok(ValidatedJournalEntry {

@@ -1,5 +1,6 @@
 use crate::account_id::AccountId;
 use crate::amount::Amount;
+use crate::supplement::SupplementViolation;
 use core::fmt::{Display, Formatter, Result as FormatResult};
 
 /// 仕訳の検証で検出された違反（記録を拒否する）。
@@ -28,6 +29,13 @@ pub enum ValidationError {
     TotalOverflow,
     /// 金額が負である。
     NegativeAmount,
+    /// 附随情報の内容が基準として妥当でないか、仕訳の明細と整合しない。
+    Supplement {
+        /// 附随情報の列内の位置（付与順、先頭を0とする）。
+        position: usize,
+        /// 違反の種類。
+        violation: SupplementViolation,
+    },
     /// 桁区切り文字（`_`・`'`・`.`・`,`）が連続して現れる。
     ConsecutiveSeparators { amount_expression: String },
     /// 桁区切り文字以外の印字可能ASCII文字が金額表現に含まれる。
@@ -86,6 +94,12 @@ impl Display for ValidationError {
             }
             ValidationError::NegativeAmount => {
                 write!(formatter, "金額が負です")
+            }
+            ValidationError::Supplement {
+                position,
+                violation,
+            } => {
+                write!(formatter, "{}番目の附随情報: {violation}", position + 1)
             }
             ValidationError::ConsecutiveSeparators { amount_expression } => write!(
                 formatter,

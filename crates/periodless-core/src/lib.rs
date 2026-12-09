@@ -8,16 +8,20 @@
 
 mod account_id;
 mod amount;
+mod calendar_date;
 mod datetime;
 mod general_ledger;
 mod journal_entry;
 mod ledger;
 mod memo;
+mod rate;
 mod record_hash;
+mod supplement;
 mod validation;
 
 pub use account_id::{AccountId, AccountIdError};
 pub use amount::{Amount, AmountError};
+pub use calendar_date::{CalendarDate, CalendarDateError};
 pub use datetime::{CommittedAt, NormalizationError, TransactionAt};
 pub use general_ledger::{
     AccountLedgerPage, GeneralLedger, GeneralLedgerError, LedgerPosting, LedgerPostingSide,
@@ -25,5 +29,10 @@ pub use general_ledger::{
 pub use journal_entry::{JournalEntry, JournalEntryBuilder, JournalLine, ValidatedJournalEntry};
 pub use ledger::{JournalEntryRecord, Ledger, LedgerError};
 pub use memo::{Memo, MemoError};
+pub use rate::{Rate, RateError};
 pub use record_hash::RecordHash;
+pub use supplement::{
+    AccrualBasis, AccrualConvention, BasisPosting, BasisReference, FixedAssetBasis, PeriodLength,
+    RecognitionSchedule, Supplement, SupplementViolation,
+};
 pub use validation::{ValidationError, ValidationErrors, ValidationWarning};
