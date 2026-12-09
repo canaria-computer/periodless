@@ -9,7 +9,7 @@ use tsify::Tsify;
 
 use periodless_core::{
     AccountIdError, AmountError, GeneralLedgerError, LedgerError, MemoError, NormalizationError,
-    ValidationError, ValidationWarning,
+    SupplementViolation, ValidationError, ValidationWarning,
 };
 use periodless_journal_dsl::{AmountOverflow, SyntaxError, SyntaxViolation};
 
@@ -87,6 +87,12 @@ pub enum LedgerErrorReason {
     BrokenChain,
     /// 明細列が正規化順でない。
     LinesNotNormalized,
+    /// 基準への記帳の参照の参照先が、台帳のどの仕訳レコードにも一致しない。
+    UnresolvedBasis,
+    /// 基準への記帳の参照の参照先の位置に、償却の基準も認識の基準もない。
+    BasisNotFound,
+    /// 基準への記帳の参照を持つ仕訳が、基準に対応する損益勘定の明細をちょうど1行持たない。
+    ProfitAndLossLineMismatch,
 }
 
 /// 総勘定元帳の生成に違反した理由。
@@ -136,6 +142,114 @@ pub enum ValidationViolation {
     },
     /// 金額表現が基数プレフィックス表記（`0b`・`0x`・`0o` 等）と混同される。
     RadixPrefixedAmount { amount_expression: String },
+    /// 附随情報の内容が基準として妥当でないか、仕訳の明細と整合しない。
+    Supplement {
+        /// 附随情報の列内の位置（付与順、先頭を0とする）。
+        position: usize,
+        /// 違反の種類。
+        violation: SupplementViolationDto,
+    },
+}
+
+/// 附随情報の検証で検出された違反の種類。
+///
+/// ドメインの [`periodless_core::SupplementViolation`]
+/// の一対一の表現である。勘定科目IDは十六進表記の文字列、金額は1銭単位の数値で報告する。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Tsify)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SupplementViolationDto {
+    /// 資産の勘定科目が償却対象（建物・備品・車両運搬具）でない。
+    NonDepreciableAsset { account_id: String },
+    /// 耐用月数が1未満である。
+    InvalidUsefulLifeMonths { useful_life_months: u32 },
+    /// 基準を付与した仕訳に、資産の勘定科目の借方明細がない。
+    AssetDebitLineMissing { account_id: String },
+    /// 残存価額と償却済みの額の合計が取得原価を超える。
+    ResidualAndDepreciatedExceedCost { account_id: String },
+    /// 償却済みの額の合計が、減価償却累計額の貸方明細と一致しない。
+    AccumulatedDepreciationMismatch {
+        total_already_depreciated_sen: i64,
+        accumulated_depreciation_credit_sen: Option<i64>,
+    },
+    /// 経過勘定科目が前払費用・前受収益・未払費用・未収収益のいずれでもない。
+    NonAccrualAccount { account_id: String },
+    /// 対応する勘定科目が経過勘定になりうる費用・収益の標準科目でない。
+    NonAccrualCounterpart { account_id: String },
+    /// 経過勘定科目と対応する勘定科目の勘定区分が対応しない。
+    CounterpartCategoryMismatch {
+        accrual_account_id: String,
+        counterpart_account_id: String,
+    },
+    /// 認識の算定方法の金額または元本が0である。
+    ZeroAmount { amount_sen: i64 },
+    /// 期間均等の月数または日数が1未満である。
+    InvalidPeriodLength { length: u32 },
+    /// 利息の年利率が0である。
+    ZeroRate { numerator: i64, denominator: i64 },
+}
+
+impl TryFrom<&SupplementViolation> for SupplementViolationDto {
+    type Error = PeriodlessError;
+
+    fn try_from(violation: &SupplementViolation) -> Result<Self, PeriodlessError> {
+        let violation = match violation {
+            SupplementViolation::NonDepreciableAsset { account_id } => Self::NonDepreciableAsset {
+                account_id: account_id_display(account_id),
+            },
+            SupplementViolation::InvalidUsefulLifeMonths { useful_life_months } => {
+                Self::InvalidUsefulLifeMonths {
+                    useful_life_months: *useful_life_months,
+                }
+            }
+            SupplementViolation::AssetDebitLineMissing { account_id } => {
+                Self::AssetDebitLineMissing {
+                    account_id: account_id_display(account_id),
+                }
+            }
+            SupplementViolation::ResidualAndDepreciatedExceedCost { account_id } => {
+                Self::ResidualAndDepreciatedExceedCost {
+                    account_id: account_id_display(account_id),
+                }
+            }
+            SupplementViolation::AccumulatedDepreciationMismatch {
+                total_already_depreciated,
+                accumulated_depreciation_credit,
+            } => Self::AccumulatedDepreciationMismatch {
+                total_already_depreciated_sen: safe_sen(total_already_depreciated.as_sen())?,
+                accumulated_depreciation_credit_sen: match accumulated_depreciation_credit {
+                    Some(credit) => Some(safe_sen(credit.as_sen())?),
+                    None => None,
+                },
+            },
+            SupplementViolation::NonAccrualAccount { account_id } => Self::NonAccrualAccount {
+                account_id: account_id_display(account_id),
+            },
+            SupplementViolation::NonAccrualCounterpart { account_id } => {
+                Self::NonAccrualCounterpart {
+                    account_id: account_id_display(account_id),
+                }
+            }
+            SupplementViolation::CounterpartCategoryMismatch {
+                accrual_account_id,
+                counterpart_account_id,
+            } => Self::CounterpartCategoryMismatch {
+                accrual_account_id: account_id_display(accrual_account_id),
+                counterpart_account_id: account_id_display(counterpart_account_id),
+            },
+            SupplementViolation::ZeroAmount { amount } => Self::ZeroAmount {
+                amount_sen: safe_sen(amount.as_sen())?,
+            },
+            SupplementViolation::InvalidPeriodLength { length } => {
+                Self::InvalidPeriodLength { length: *length }
+            }
+            SupplementViolation::ZeroRate { rate } => Self::ZeroRate {
+                numerator: rate.numerator(),
+                denominator: rate.denominator(),
+            },
+        };
+
+        Ok(violation)
+    }
 }
 
 impl TryFrom<&ValidationError> for ValidationViolation {
@@ -186,6 +300,13 @@ impl TryFrom<&ValidationError> for ValidationViolation {
                     amount_expression: amount_expression.clone(),
                 }
             }
+            ValidationError::Supplement {
+                position,
+                violation,
+            } => Self::Supplement {
+                position: *position,
+                violation: SupplementViolationDto::try_from(violation)?,
+            },
         };
 
         Ok(violation)
@@ -266,6 +387,15 @@ pub enum PeriodlessError {
     Ledger {
         reason: LedgerErrorReason,
         index: Option<usize>,
+        /// 基準への記帳の参照が指す仕訳レコードのハッシュ値（64桁の小文字十六進）。
+        /// 基準への記帳の参照に関する違反以外では未設定。
+        record_hash: Option<String>,
+        /// 基準への記帳の参照が指す附随情報の列内の位置。基準への記帳の参照に関する違反以外では未設定。
+        position: Option<u32>,
+        /// 基準に対応する損益勘定の正準な十六進表記。損益勘定の明細に関する違反以外では未設定。
+        account_id: Option<String>,
+        /// 追記する仕訳にあった損益勘定の明細の行数。損益勘定の明細に関する違反以外では未設定。
+        line_count: Option<usize>,
     },
     /// 総勘定元帳の生成の違反。
     GeneralLedger { reason: GeneralLedgerErrorReason },
@@ -367,14 +497,61 @@ impl From<LedgerError> for PeriodlessError {
             LedgerError::CommitTimeRegression => Self::Ledger {
                 reason: LedgerErrorReason::CommitTimeRegression,
                 index: None,
+                record_hash: None,
+                position: None,
+                account_id: None,
+                line_count: None,
             },
             LedgerError::BrokenChain { index } => Self::Ledger {
                 reason: LedgerErrorReason::BrokenChain,
                 index: Some(index),
+                record_hash: None,
+                position: None,
+                account_id: None,
+                line_count: None,
             },
             LedgerError::LinesNotNormalized { index } => Self::Ledger {
                 reason: LedgerErrorReason::LinesNotNormalized,
                 index: Some(index),
+                record_hash: None,
+                position: None,
+                account_id: None,
+                line_count: None,
+            },
+            LedgerError::UnresolvedBasis {
+                record_hash,
+                position,
+            } => Self::Ledger {
+                reason: LedgerErrorReason::UnresolvedBasis,
+                index: None,
+                record_hash: Some(record_hash.to_string()),
+                position: Some(position),
+                account_id: None,
+                line_count: None,
+            },
+            LedgerError::BasisNotFound {
+                record_hash,
+                position,
+            } => Self::Ledger {
+                reason: LedgerErrorReason::BasisNotFound,
+                index: None,
+                record_hash: Some(record_hash.to_string()),
+                position: Some(position),
+                account_id: None,
+                line_count: None,
+            },
+            LedgerError::ProfitAndLossLineMismatch {
+                record_hash,
+                position,
+                account_id,
+                line_count,
+            } => Self::Ledger {
+                reason: LedgerErrorReason::ProfitAndLossLineMismatch,
+                index: None,
+                record_hash: Some(record_hash.to_string()),
+                position: Some(position),
+                account_id: Some(account_id_display(&account_id)),
+                line_count: Some(line_count),
             },
         }
     }
@@ -455,6 +632,7 @@ pub(crate) fn account_id_display(account_id: &periodless_core::AccountId) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use periodless_core::{AccountId, Amount, Rate, RecordHash};
 
     #[test]
     fn 負の金額はnegative理由として報告される() {
@@ -493,5 +671,181 @@ mod tests {
                 year: None,
             }
         );
+    }
+
+    #[test]
+    fn 附随情報の違反は位置と種類を持つ違反に詰め替えられる() -> Result<(), PeriodlessError> {
+        let 備品 = "0x10003f0000180000";
+
+        let violation = ValidationViolation::try_from(&ValidationError::Supplement {
+            position: 2,
+            violation: SupplementViolation::NonDepreciableAsset {
+                account_id: AccountId::new(0x1000_3F00_0018_0000)?,
+            },
+        })?;
+
+        assert_eq!(
+            violation,
+            ValidationViolation::Supplement {
+                position: 2,
+                violation: SupplementViolationDto::NonDepreciableAsset {
+                    account_id: 備品.to_owned(),
+                },
+            }
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn 附随情報の違反の種類はドメインの違反と一対一に詰め替えられる() -> Result<(), PeriodlessError>
+    {
+        let 現金 = "0x1000ffff00010000";
+        let 売上 = "0x5000000000010000";
+        let 現金の科目 = AccountId::new(0x1000_FFFF_0001_0000)?;
+        let 売上の科目 = AccountId::new(0x5000_0000_0001_0000)?;
+        let 千円 = Amount::from_yen(1_000)?;
+
+        let violations = [
+            SupplementViolation::InvalidUsefulLifeMonths {
+                useful_life_months: 0,
+            },
+            SupplementViolation::AssetDebitLineMissing {
+                account_id: 現金の科目,
+            },
+            SupplementViolation::ResidualAndDepreciatedExceedCost {
+                account_id: 現金の科目,
+            },
+            SupplementViolation::AccumulatedDepreciationMismatch {
+                total_already_depreciated: 千円,
+                accumulated_depreciation_credit: Some(千円),
+            },
+            SupplementViolation::AccumulatedDepreciationMismatch {
+                total_already_depreciated: 千円,
+                accumulated_depreciation_credit: None,
+            },
+            SupplementViolation::NonAccrualAccount {
+                account_id: 現金の科目,
+            },
+            SupplementViolation::NonAccrualCounterpart {
+                account_id: 現金の科目,
+            },
+            SupplementViolation::CounterpartCategoryMismatch {
+                accrual_account_id: 現金の科目,
+                counterpart_account_id: 売上の科目,
+            },
+            SupplementViolation::ZeroAmount { amount: 千円 },
+            SupplementViolation::InvalidPeriodLength { length: 0 },
+            SupplementViolation::ZeroRate { rate: Rate::ZERO },
+        ];
+
+        let expected = [
+            SupplementViolationDto::InvalidUsefulLifeMonths {
+                useful_life_months: 0,
+            },
+            SupplementViolationDto::AssetDebitLineMissing {
+                account_id: 現金.to_owned(),
+            },
+            SupplementViolationDto::ResidualAndDepreciatedExceedCost {
+                account_id: 現金.to_owned(),
+            },
+            SupplementViolationDto::AccumulatedDepreciationMismatch {
+                total_already_depreciated_sen: 100_000,
+                accumulated_depreciation_credit_sen: Some(100_000),
+            },
+            SupplementViolationDto::AccumulatedDepreciationMismatch {
+                total_already_depreciated_sen: 100_000,
+                accumulated_depreciation_credit_sen: None,
+            },
+            SupplementViolationDto::NonAccrualAccount {
+                account_id: 現金.to_owned(),
+            },
+            SupplementViolationDto::NonAccrualCounterpart {
+                account_id: 現金.to_owned(),
+            },
+            SupplementViolationDto::CounterpartCategoryMismatch {
+                accrual_account_id: 現金.to_owned(),
+                counterpart_account_id: 売上.to_owned(),
+            },
+            SupplementViolationDto::ZeroAmount {
+                amount_sen: 100_000,
+            },
+            SupplementViolationDto::InvalidPeriodLength { length: 0 },
+            SupplementViolationDto::ZeroRate {
+                numerator: 0,
+                denominator: 1,
+            },
+        ];
+
+        let converted = violations
+            .iter()
+            .map(SupplementViolationDto::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        assert_eq!(converted, expected);
+
+        Ok(())
+    }
+
+    #[test]
+    fn 基準への記帳の参照の違反は参照先と位置を持つ台帳エラーに詰め替えられる()
+    -> Result<(), PeriodlessError> {
+        let 参照先 = RecordHash::GENESIS;
+        let 損益勘定 = "0x40000000000b0000";
+
+        let unresolved = PeriodlessError::from(LedgerError::UnresolvedBasis {
+            record_hash: 参照先,
+            position: 3,
+        });
+
+        assert_eq!(
+            unresolved,
+            PeriodlessError::Ledger {
+                reason: LedgerErrorReason::UnresolvedBasis,
+                index: None,
+                record_hash: Some(参照先.to_string()),
+                position: Some(3),
+                account_id: None,
+                line_count: None,
+            }
+        );
+
+        let not_found = PeriodlessError::from(LedgerError::BasisNotFound {
+            record_hash: 参照先,
+            position: 3,
+        });
+
+        assert_eq!(
+            not_found,
+            PeriodlessError::Ledger {
+                reason: LedgerErrorReason::BasisNotFound,
+                index: None,
+                record_hash: Some(参照先.to_string()),
+                position: Some(3),
+                account_id: None,
+                line_count: None,
+            }
+        );
+
+        let line_mismatch = PeriodlessError::from(LedgerError::ProfitAndLossLineMismatch {
+            record_hash: 参照先,
+            position: 3,
+            account_id: AccountId::new(0x4000_0000_000B_0000)?,
+            line_count: 0,
+        });
+
+        assert_eq!(
+            line_mismatch,
+            PeriodlessError::Ledger {
+                reason: LedgerErrorReason::ProfitAndLossLineMismatch,
+                index: None,
+                record_hash: Some(参照先.to_string()),
+                position: Some(3),
+                account_id: Some(損益勘定.to_owned()),
+                line_count: Some(0),
+            }
+        );
+
+        Ok(())
     }
 }

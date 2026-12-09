@@ -9,6 +9,7 @@
 
 import type {
   PeriodlessError,
+  SupplementViolationDto,
   ValidationViolation,
   ValidationWarningDto,
 } from "../pkg/periodless_wasm.js";
@@ -40,7 +41,13 @@ export function error_message_of(error: PeriodlessError): string {
     case "memo":
       return "適用通信欄が空です";
     case "ledger":
-      return `台帳の追記または検証に失敗しました (${error.reason})`;
+      return error.reason === "unresolved_basis"
+        ? `基準への記帳の参照（レコード ${error.record_hash} の位置 ${error.position}）を台帳のどの仕訳レコードにも解決できません`
+        : error.reason === "basis_not_found"
+        ? `レコード ${error.record_hash} の附随情報の位置 ${error.position} には基準がありません`
+        : error.reason === "profit_and_loss_line_mismatch"
+        ? `基準への記帳の参照（レコード ${error.record_hash} の位置 ${error.position}）に対応する損益勘定 ${error.account_id} の明細がちょうど1行ではありません`
+        : `台帳の追記または検証に失敗しました (${error.reason})`;
     case "general_ledger":
       return "走査残高の算出が64bit整数の範囲を超えました";
     case "amount_overflow":
@@ -87,9 +94,51 @@ export function violation_message_of(violation: ValidationViolation): string {
       return `金額表現 ${violation.amount_expression} に使えない文字 ${violation.character} があります`;
     case "radix_prefixed_amount":
       return `金額表現 ${violation.amount_expression} は基数プレフィックス表記と混同されます`;
+    case "supplement":
+      return `${violation.position + 1}番目の附随情報: ${
+        supplement_violation_message_of(violation.violation)
+      }`;
     default: {
       const _exhaustive: never = violation;
       return "未知の違反です";
+    }
+  }
+}
+
+/**
+ * 附随情報の検証違反1件のメッセージを組み立てる。
+ */
+function supplement_violation_message_of(
+  violation: SupplementViolationDto,
+): string {
+  switch (violation.kind) {
+    case "non_depreciable_asset":
+      return `勘定科目 ${violation.account_id} は償却対象の資産ではありません`;
+    case "invalid_useful_life_months":
+      return `耐用月数 ${violation.useful_life_months} は1以上でなければなりません`;
+    case "asset_debit_line_missing":
+      return `資産の勘定科目 ${violation.account_id} の借方明細がありません`;
+    case "residual_and_depreciated_exceed_cost":
+      return `残存価額と償却済みの額の合計が取得原価を超えています（勘定科目 ${violation.account_id}）`;
+    case "accumulated_depreciation_mismatch":
+      return violation.accumulated_depreciation_credit_sen === undefined
+        ? `減価償却累計額の貸方明細がないのに償却済みの額 ${violation.total_already_depreciated_sen} 銭があります`
+        : `償却済みの額の合計 ${violation.total_already_depreciated_sen} 銭が減価償却累計額の貸方明細 ${violation.accumulated_depreciation_credit_sen} 銭と一致しません`;
+    case "non_accrual_account":
+      return `勘定科目 ${violation.account_id} は経過勘定科目ではありません`;
+    case "non_accrual_counterpart":
+      return `勘定科目 ${violation.account_id} は経過勘定になりうる費用・収益の標準科目ではありません`;
+    case "counterpart_category_mismatch":
+      return `経過勘定科目 ${violation.accrual_account_id} に勘定科目 ${violation.counterpart_account_id} を対応させることはできません`;
+    case "zero_amount":
+      return `金額 ${violation.amount_sen} 銭は0より大きくなければなりません`;
+    case "invalid_period_length":
+      return `期間の月数または日数 ${violation.length} は1以上でなければなりません`;
+    case "zero_rate":
+      return `年利率 ${violation.numerator}/${violation.denominator} は0より大きくなければなりません`;
+    default: {
+      const _exhaustive: never = violation;
+      return "未知の附随情報の違反です";
     }
   }
 }

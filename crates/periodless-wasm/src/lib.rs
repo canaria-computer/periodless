@@ -771,6 +771,10 @@ mod tests {
                 error: PeriodlessError::Ledger {
                     reason: crate::error::LedgerErrorReason::CommitTimeRegression,
                     index: None,
+                    record_hash: None,
+                    position: None,
+                    account_id: None,
+                    line_count: None,
                 }
             }
         );

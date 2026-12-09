@@ -1,5 +1,7 @@
+use crate::account_id::AccountId;
 use crate::journal_entry::{JournalEntry, ValidatedJournalEntry};
 use crate::record_hash::{RecordHash, RecordHashParts, record_hash_of};
+use crate::supplement::{BasisReference, Supplement};
 use core::fmt::{Display, Formatter, Result as FormatResult};
 
 /// 台帳への追記に違反があったことを表すエラー。
@@ -11,6 +13,23 @@ pub enum LedgerError {
     BrokenChain { index: usize },
     /// 保持するレコードの明細列が正規化順でない（順序が改変されている）。
     LinesNotNormalized { index: usize },
+    /// 基準への記帳の参照の参照先が、台帳がその時点で保持する仕訳レコードのいずれにも一致しない。
+    UnresolvedBasis {
+        record_hash: RecordHash,
+        position: u32,
+    },
+    /// 基準への記帳の参照の参照先の位置に、償却の基準も認識の基準もない。
+    BasisNotFound {
+        record_hash: RecordHash,
+        position: u32,
+    },
+    /// 基準への記帳の参照を持つ仕訳が、基準に対応する損益勘定の明細をちょうど1行持たない。
+    ProfitAndLossLineMismatch {
+        record_hash: RecordHash,
+        position: u32,
+        account_id: AccountId,
+        line_count: usize,
+    },
 }
 
 impl Display for LedgerError {
@@ -29,6 +48,30 @@ impl Display for LedgerError {
                 formatter,
                 "{}件目のレコードの明細列が正規化順ではありません（改変の可能性があります）",
                 index + 1
+            ),
+            LedgerError::UnresolvedBasis {
+                record_hash,
+                position,
+            } => write!(
+                formatter,
+                "基準への記帳の参照（レコード {record_hash} の附随情報の位置 {position}）が、台帳のどの仕訳レコードにも解決できません"
+            ),
+            LedgerError::BasisNotFound {
+                record_hash,
+                position,
+            } => write!(
+                formatter,
+                "レコード {record_hash} の附随情報の位置 {position} には基準がありません"
+            ),
+            LedgerError::ProfitAndLossLineMismatch {
+                record_hash,
+                position,
+                account_id,
+                line_count,
+            } => write!(
+                formatter,
+                "基準への記帳の参照（レコード {record_hash} の附随情報の位置 {position}）に対応する損益勘定 {:#018x} の明細がちょうど1行ではありません（{line_count}行）",
+                account_id.as_u64()
             ),
         }
     }
@@ -112,12 +155,20 @@ impl Ledger {
     /// 検証済みの仕訳を追記する。
     ///
     /// コミット日時が直近に記録された仕訳のコミット日時より前である場合は
-    /// 追記を拒否する。等しい場合は受理し、順序は到達順序による。
+    /// 追記を拒否する。等しい場合は受理し、順序は到達順序による。基準への
+    /// 記帳の参照を持つ仕訳は、参照ごとに、参照先のレコードが台帳にあること、
+    /// 参照先の位置が償却の基準または認識の基準であること、追記する仕訳がその
+    /// 基準に対応する損益勘定（償却の基準では減価償却費、認識の基準では対応する
+    /// 費用・収益の勘定科目）の明細をちょうど1行持つことを検証する。
     ///
     /// # Errors
     ///
     /// コミット日時が直近のレコードより前である場合に
-    /// [`LedgerError::CommitTimeRegression`] を返す。
+    /// [`LedgerError::CommitTimeRegression`] を、基準への記帳の参照が基準に
+    /// 解決できない場合に [`LedgerError::UnresolvedBasis`] ・
+    /// [`LedgerError::BasisNotFound`] を、基準に対応する損益勘定の明細が
+    /// ちょうど1行でない場合に [`LedgerError::ProfitAndLossLineMismatch`]
+    /// を返す。いずれの場合もその仕訳は記録されない。
     pub fn append(
         &mut self,
         validated: ValidatedJournalEntry,
@@ -128,6 +179,10 @@ impl Ledger {
             && journal_entry.committed_at() < latest.journal_entry().committed_at()
         {
             return Err(LedgerError::CommitTimeRegression);
+        }
+
+        if let Some(error) = self.find_basis_posting_violation(&journal_entry) {
+            return Err(error);
         }
 
         let previous_record_hash = self
@@ -142,6 +197,7 @@ impl Ledger {
             debits: journal_entry.debits(),
             credits: journal_entry.credits(),
             memo: journal_entry.memo(),
+            supplements: journal_entry.supplements(),
             previous_record_hash: &previous_record_hash,
         });
 
@@ -181,6 +237,7 @@ impl Ledger {
                 debits: record.journal_entry.debits(),
                 credits: record.journal_entry.credits(),
                 memo: record.journal_entry.memo(),
+                supplements: record.journal_entry.supplements(),
                 previous_record_hash: &record.previous_record_hash,
             });
 
@@ -198,6 +255,68 @@ impl Ledger {
     pub fn records(&self) -> &[JournalEntryRecord] {
         &self.records
     }
+
+    /// 追記する仕訳の基準への記帳の参照を検証し、最初に満たさないものを返す。
+    ///
+    /// 台帳はレコードを先頭から走査して参照先を探す。
+    fn find_basis_posting_violation(&self, journal_entry: &JournalEntry) -> Option<LedgerError> {
+        for supplement in journal_entry.supplements() {
+            let Supplement::BasisPosting(posting) = supplement else {
+                continue;
+            };
+
+            let basis = posting.basis();
+
+            let profit_and_loss_account = match self.resolve_basis(basis) {
+                Ok(account_id) => account_id,
+                Err(error) => return Some(error),
+            };
+
+            let line_count = journal_entry
+                .debits()
+                .iter()
+                .chain(journal_entry.credits())
+                .filter(|line| line.account_id() == profit_and_loss_account)
+                .count();
+
+            if line_count != 1 {
+                return Some(LedgerError::ProfitAndLossLineMismatch {
+                    record_hash: basis.record_hash(),
+                    position: basis.position(),
+                    account_id: profit_and_loss_account,
+                    line_count,
+                });
+            }
+        }
+
+        None
+    }
+
+    /// 基準の参照を解決し、参照先の基準に対応する損益勘定を返す。
+    fn resolve_basis(&self, basis: BasisReference) -> Result<AccountId, LedgerError> {
+        let not_found = || LedgerError::BasisNotFound {
+            record_hash: basis.record_hash(),
+            position: basis.position(),
+        };
+
+        let record = self
+            .records
+            .iter()
+            .find(|record| *record.record_hash() == basis.record_hash())
+            .ok_or(LedgerError::UnresolvedBasis {
+                record_hash: basis.record_hash(),
+                position: basis.position(),
+            })?;
+
+        let position = usize::try_from(basis.position()).map_err(|_| not_found())?;
+
+        record
+            .journal_entry()
+            .supplements()
+            .get(position)
+            .and_then(Supplement::profit_and_loss_account)
+            .ok_or_else(not_found)
+    }
 }
 
 #[cfg(test)]
@@ -205,11 +324,16 @@ mod tests {
     use super::*;
     use crate::account_id::AccountId;
     use crate::amount::Amount;
-    use crate::{CommittedAt, TransactionAt};
+    use crate::supplement::{
+        AccrualBasis, BasisPosting, BasisReference, PeriodLength, RecognitionSchedule, Supplement,
+    };
+    use crate::{CalendarDate, CommittedAt, TransactionAt};
 
     const 現金: u64 = 0x1000_FFFF_0001_0000;
     const 売上: u64 = 0x5000_0000_0001_0000;
     const 雑収入: u64 = 0x5000_0000_0002_0000;
+    const 支払保険料: u64 = 0x4000_0000_000B_0000;
+    const 前払費用: u64 = 0x1000_9F00_000C_0000;
 
     fn 仕訳(
         transaction_at: &str,
@@ -415,6 +539,222 @@ mod tests {
         )?)?;
 
         assert_eq!(一件目.record_hash(), 別の記述の一件目.record_hash());
+
+        Ok(())
+    }
+
+    fn 基準付きの仕訳(
+        committed_at: &str,
+        debits: Vec<(u64, i64)>,
+        credits: Vec<(u64, i64)>,
+        supplements: Vec<Supplement>,
+    ) -> Result<ValidatedJournalEntry, Box<dyn std::error::Error>> {
+        let mut builder = JournalEntry::builder()
+            .transacted_at(TransactionAt::parse_rfc3339("2026-11-13T02:19:00Z")?)
+            .committed_at(CommittedAt::parse_rfc3339(committed_at)?);
+
+        for (account, yen) in debits {
+            builder = builder.debit(AccountId::new(account)?, Amount::from_yen(yen)?);
+        }
+
+        for (account, yen) in credits {
+            builder = builder.credit(AccountId::new(account)?, Amount::from_yen(yen)?);
+        }
+
+        for supplement in supplements {
+            builder = builder.supplement(supplement);
+        }
+
+        Ok(builder.build()?)
+    }
+
+    fn 保険料の支払() -> Result<ValidatedJournalEntry, Box<dyn std::error::Error>> {
+        基準付きの仕訳(
+            "2026-07-10T02:20:00Z",
+            vec![(支払保険料, 120_000)],
+            vec![(現金, 120_000)],
+            vec![Supplement::AccrualBasis(AccrualBasis::new(
+                AccountId::new(前払費用)?,
+                AccountId::new(支払保険料)?,
+                RecognitionSchedule::EvenlyOverPeriod {
+                    amount: Amount::from_yen(120_000)?,
+                    start_on: CalendarDate::parse("2026-07-10")?,
+                    length: PeriodLength::Months(12),
+                },
+            ))],
+        )
+    }
+
+    fn 前払費用への振替(
+        committed_at: &str,
+        supplement: Supplement,
+    ) -> Result<ValidatedJournalEntry, Box<dyn std::error::Error>> {
+        基準付きの仕訳(
+            committed_at,
+            vec![(前払費用, 60_000)],
+            vec![(支払保険料, 60_000)],
+            vec![supplement],
+        )
+    }
+
+    #[test]
+    fn 参照先が追記済みの基準である場合の受理() -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        let 支払 = ledger.append(保険料の支払()?)?;
+
+        let 振替 = 前払費用への振替(
+            "2027-01-05T02:20:00Z",
+            Supplement::BasisPosting(BasisPosting::new(BasisReference::new(
+                *支払.record_hash(),
+                0,
+            ))),
+        )?;
+
+        assert!(ledger.append(振替).is_ok());
+        assert_eq!(ledger.records().len(), 2);
+        assert!(ledger.verify().is_ok());
+
+        Ok(())
+    }
+
+    #[test]
+    fn 台帳にないレコードを参照する場合の拒否() -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        ledger.append(保険料の支払()?)?;
+
+        let 解決できない = 前払費用への振替(
+            "2027-01-05T02:20:00Z",
+            Supplement::BasisPosting(BasisPosting::new(BasisReference::new(
+                RecordHash::GENESIS,
+                0,
+            ))),
+        )?;
+
+        assert_eq!(
+            ledger.append(解決できない),
+            Err(LedgerError::UnresolvedBasis {
+                record_hash: RecordHash::GENESIS,
+                position: 0,
+            })
+        );
+        assert_eq!(ledger.records().len(), 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn 基準でない位置を参照する場合の拒否() -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        let 支払 = ledger.append(保険料の支払()?)?;
+        let 振替 = ledger.append(前払費用への振替(
+            "2027-01-05T02:20:00Z",
+            Supplement::BasisPosting(BasisPosting::new(BasisReference::new(
+                *支払.record_hash(),
+                0,
+            ))),
+        )?)?;
+
+        let 基準でない位置 = 前払費用への振替(
+            "2027-01-06T02:20:00Z",
+            Supplement::BasisPosting(BasisPosting::new(BasisReference::new(
+                *振替.record_hash(),
+                0,
+            ))),
+        )?;
+
+        assert_eq!(
+            ledger.append(基準でない位置),
+            Err(LedgerError::BasisNotFound {
+                record_hash: *振替.record_hash(),
+                position: 0,
+            })
+        );
+        assert_eq!(ledger.records().len(), 2);
+
+        let 存在しない位置 = 前払費用への振替(
+            "2027-01-06T02:20:00Z",
+            Supplement::BasisPosting(BasisPosting::new(BasisReference::new(
+                *支払.record_hash(),
+                1,
+            ))),
+        )?;
+
+        assert_eq!(
+            ledger.append(存在しない位置),
+            Err(LedgerError::BasisNotFound {
+                record_hash: *支払.record_hash(),
+                position: 1,
+            })
+        );
+        assert_eq!(ledger.records().len(), 2);
+
+        Ok(())
+    }
+
+    #[test]
+    fn 基準に対応する損益勘定を欠く仕訳の拒否() -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        let 支払 = ledger.append(保険料の支払()?)?;
+
+        let 損益勘定を欠く = 基準付きの仕訳(
+            "2027-01-05T02:20:00Z",
+            vec![(前払費用, 60_000)],
+            vec![(現金, 60_000)],
+            vec![Supplement::BasisPosting(BasisPosting::new(
+                BasisReference::new(*支払.record_hash(), 0),
+            ))],
+        )?;
+
+        assert_eq!(
+            ledger.append(損益勘定を欠く),
+            Err(LedgerError::ProfitAndLossLineMismatch {
+                record_hash: *支払.record_hash(),
+                position: 0,
+                account_id: AccountId::new(支払保険料)?,
+                line_count: 0,
+            })
+        );
+        assert_eq!(ledger.records().len(), 1);
+
+        let 両側にある = 基準付きの仕訳(
+            "2027-01-05T02:20:00Z",
+            vec![(前払費用, 60_000), (支払保険料, 10_000)],
+            vec![(支払保険料, 70_000)],
+            vec![Supplement::BasisPosting(BasisPosting::new(
+                BasisReference::new(*支払.record_hash(), 0),
+            ))],
+        )?;
+
+        assert_eq!(
+            ledger.append(両側にある),
+            Err(LedgerError::ProfitAndLossLineMismatch {
+                record_hash: *支払.record_hash(),
+                position: 0,
+                account_id: AccountId::new(支払保険料)?,
+                line_count: 2,
+            })
+        );
+        assert_eq!(ledger.records().len(), 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn 参照の検証はコミット日時の単調性より後に行われること()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        ledger.append(保険料の支払()?)?;
+
+        let 遡る = 前払費用への振替(
+            "2026-01-05T02:20:00Z",
+            Supplement::BasisPosting(BasisPosting::new(BasisReference::new(
+                RecordHash::GENESIS,
+                0,
+            ))),
+        )?;
+
+        assert_eq!(ledger.append(遡る), Err(LedgerError::CommitTimeRegression));
+        assert_eq!(ledger.records().len(), 1);
 
         Ok(())
     }
