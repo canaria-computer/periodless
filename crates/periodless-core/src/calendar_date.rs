@@ -166,6 +166,73 @@ impl CalendarDate {
         bytes.push(self.month);
         bytes.push(self.day);
     }
+
+    /// この暦日から `months` か月後の暦日を返す。
+    ///
+    /// 加えた月に同じ日が存在しない場合は、その月の末日とする（例: 1月31日の
+    /// 1か月後は2月28日）。結果が年0000〜9999の範囲を超える場合は `None`。
+    pub fn add_months(self, months: u32) -> Option<Self> {
+        let total_months =
+            i64::from(self.year) * 12 + i64::from(self.month.saturating_sub(1)) + i64::from(months);
+        let year = i32::try_from(total_months.div_euclid(12)).ok()?;
+        let month = u8::try_from(total_months.rem_euclid(12) + 1).ok()?;
+        let day = self.day.min(days_in_month(year, month));
+
+        Self::new(year, month, day).ok()
+    }
+
+    /// この暦日から `until` までの暦月数。
+    ///
+    /// この暦日に n か月を加えた日が `until` 以後になる最小の n である
+    /// （1か月未満の端数は切り上げる）。`until` がこの暦日より前の場合は0。
+    pub fn months_until(self, until: Self) -> u32 {
+        if until < self {
+            return 0;
+        }
+
+        let whole_months = (i64::from(until.year) - i64::from(self.year)) * 12
+            + i64::from(until.month)
+            - i64::from(self.month);
+        let anchored_day = self
+            .day
+            .min(days_in_month(i32::from(until.year), until.month));
+        let months = if until.day <= anchored_day {
+            whole_months
+        } else {
+            whole_months + 1
+        };
+
+        u32::try_from(months).unwrap_or(u32::MAX)
+    }
+
+    /// この暦日から `until` までの日数。この暦日を1日目として数える。
+    /// `until` がこの暦日より前の場合は0。
+    pub fn days_until(self, until: Self) -> u32 {
+        if until < self {
+            return 0;
+        }
+
+        let difference = days_from_civil(until) - days_from_civil(self);
+
+        u32::try_from(difference + 1).unwrap_or(u32::MAX)
+    }
+}
+
+/// 暦日を通日番号に変換する。3月を年の始めとする暦の計算により、うるう年を
+/// 含めて日数の差を求められる。
+fn days_from_civil(date: CalendarDate) -> i64 {
+    let year = i64::from(date.year) - i64::from(date.month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let shifted_month = if date.month > 2 {
+        i64::from(date.month) - 3
+    } else {
+        i64::from(date.month) + 9
+    };
+    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(date.day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+
+    era * 146097 + day_of_era - 719468
 }
 
 const YEAR_MIN: i32 = 0;
@@ -312,6 +379,116 @@ mod tests {
         let 期末日 = CalendarDate::new(2026, 12, 31)?;
 
         assert_eq!(期末日.to_string(), "2026-12-31");
+
+        Ok(())
+    }
+
+    fn 暦日(text: &str) -> CalendarDate {
+        CalendarDate::parse(text).expect("正準文字列の暦日である")
+    }
+
+    #[test]
+    fn 一か月未満の端数の切り上げ() {
+        assert_eq!(暦日("2026-10-10").months_until(暦日("2027-03-31")), 6);
+        assert_eq!(暦日("2026-12-10").months_until(暦日("2026-12-31")), 1);
+        assert_eq!(暦日("2026-10-10").months_until(暦日("2027-03-09")), 5);
+        assert_eq!(暦日("2026-10-10").months_until(暦日("2027-04-09")), 6);
+    }
+
+    #[test]
+    fn ちょうど5か月の日() {
+        assert_eq!(暦日("2026-10-10").months_until(暦日("2027-03-10")), 5);
+        assert_eq!(暦日("2026-10-10").months_until(暦日("2027-04-10")), 6);
+        assert_eq!(暦日("2026-10-10").months_until(暦日("2026-10-10")), 0);
+    }
+
+    #[test]
+    fn 月末の起算日() {
+        assert_eq!(暦日("2026-01-31").months_until(暦日("2026-02-28")), 1);
+        assert_eq!(暦日("2026-01-31").months_until(暦日("2026-02-27")), 1);
+        assert_eq!(暦日("2024-01-31").months_until(暦日("2024-02-29")), 1);
+        assert_eq!(暦日("2024-02-29").months_until(暦日("2025-02-28")), 12);
+        assert_eq!(暦日("2026-03-31").months_until(暦日("2027-03-30")), 12);
+        assert_eq!(暦日("2026-03-31").months_until(暦日("2027-03-31")), 12);
+        assert_eq!(暦日("2026-05-31").months_until(暦日("2026-06-30")), 1);
+        assert_eq!(暦日("2026-01-30").months_until(暦日("2026-02-28")), 1);
+    }
+
+    #[test]
+    fn 起算日より前の日() {
+        assert_eq!(暦日("2026-12-31").months_until(暦日("2026-12-10")), 0);
+        assert_eq!(暦日("2027-01-01").months_until(暦日("2026-12-31")), 0);
+    }
+
+    #[test]
+    fn 日数の数え方() {
+        assert_eq!(暦日("2026-11-15").days_until(暦日("2026-12-31")), 47);
+        assert_eq!(暦日("2026-11-15").days_until(暦日("2026-11-15")), 1);
+        assert_eq!(暦日("2026-11-15").days_until(暦日("2026-11-16")), 2);
+        assert_eq!(暦日("2026-12-31").days_until(暦日("2027-01-01")), 2);
+        assert_eq!(暦日("2026-12-31").days_until(暦日("2027-12-31")), 366);
+        assert_eq!(暦日("2023-12-31").days_until(暦日("2024-12-31")), 367);
+        assert_eq!(暦日("2024-02-28").days_until(暦日("2024-03-01")), 3);
+        assert_eq!(暦日("2023-02-28").days_until(暦日("2023-03-01")), 2);
+        assert_eq!(暦日("0000-01-01").days_until(暦日("0000-01-02")), 2);
+        assert_eq!(暦日("2026-11-15").days_until(暦日("2026-11-14")), 0);
+    }
+
+    #[test]
+    fn 月の加算は存在しない日をその月の末日にする() -> Result<(), CalendarDateError> {
+        assert_eq!(
+            暦日("2026-01-31").add_months(1),
+            Some(CalendarDate::new(2026, 2, 28)?)
+        );
+        assert_eq!(
+            暦日("2024-01-31").add_months(1),
+            Some(CalendarDate::new(2024, 2, 29)?)
+        );
+        assert_eq!(
+            暦日("2026-12-31").add_months(2),
+            Some(CalendarDate::new(2027, 2, 28)?)
+        );
+        assert_eq!(
+            暦日("2026-10-10").add_months(6),
+            Some(CalendarDate::new(2027, 4, 10)?)
+        );
+        assert_eq!(
+            暦日("2026-08-31").add_months(6),
+            Some(CalendarDate::new(2027, 2, 28)?)
+        );
+        assert_eq!(
+            暦日("2026-11-15").add_months(90),
+            Some(CalendarDate::new(2034, 5, 15)?)
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn 月の加算が年の範囲を超える場合はなし() -> Result<(), CalendarDateError> {
+        assert_eq!(暦日("9999-12-31").add_months(1), None);
+        assert_eq!(暦日("9999-11-01").add_months(2), None);
+        assert_eq!(
+            暦日("9999-11-01").add_months(1),
+            Some(CalendarDate::new(9999, 12, 1)?)
+        );
+        assert_eq!(
+            暦日("0000-01-01").add_months(0),
+            Some(CalendarDate::new(0, 1, 1)?)
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn 月の加算と暦月数は互いに逆である() -> Result<(), CalendarDateError> {
+        let 起算日 = CalendarDate::new(2026, 1, 31)?;
+
+        for 月数 in 1..36u32 {
+            let 加算結果 = 起算日.add_months(月数).expect("年の範囲内である");
+
+            assert_eq!(起算日.months_until(加算結果), 月数);
+        }
 
         Ok(())
     }

@@ -245,7 +245,7 @@ struct RawPosting {
 }
 
 /// 勘定区分（`id >> 60`）が借方性質（資産・費用）であるかどうか。
-fn is_debit_nature(account_id: AccountId) -> bool {
+pub(crate) fn is_debit_nature(account_id: AccountId) -> bool {
     matches!(account_id.as_u64() >> 60, 0b0001 | 0b0100)
 }
 

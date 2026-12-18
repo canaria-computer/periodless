@@ -1,5 +1,6 @@
 use crate::account_id::AccountId;
 use crate::journal_entry::{JournalEntry, ValidatedJournalEntry};
+use crate::ledger_snapshot::LedgerSnapshot;
 use crate::record_hash::{RecordHash, RecordHashParts, record_hash_of};
 use crate::supplement::{BasisReference, Supplement};
 use core::fmt::{Display, Formatter, Result as FormatResult};
@@ -23,7 +24,7 @@ pub enum LedgerError {
         record_hash: RecordHash,
         position: u32,
     },
-    /// 基準への記帳の参照を持つ仕訳が、基準に対応する損益勘定の明細をちょうど1行持たない。
+    /// 基準への記帳の参照を持つ仕訳が、基準に対応する損益勘定の明細を2行以上持つ。
     ProfitAndLossLineMismatch {
         record_hash: RecordHash,
         position: u32,
@@ -70,7 +71,7 @@ impl Display for LedgerError {
                 line_count,
             } => write!(
                 formatter,
-                "基準への記帳の参照（レコード {record_hash} の附随情報の位置 {position}）に対応する損益勘定 {:#018x} の明細がちょうど1行ではありません（{line_count}行）",
+                "基準への記帳の参照（レコード {record_hash} の附随情報の位置 {position}）に対応する損益勘定 {:#018x} の明細が2行以上あります（{line_count}行）",
                 account_id.as_u64()
             ),
         }
@@ -159,7 +160,9 @@ impl Ledger {
     /// 記帳の参照を持つ仕訳は、参照ごとに、参照先のレコードが台帳にあること、
     /// 参照先の位置が償却の基準または認識の基準であること、追記する仕訳がその
     /// 基準に対応する損益勘定（償却の基準では減価償却費、認識の基準では対応する
-    /// 費用・収益の勘定科目）の明細をちょうど1行持つことを検証する。
+    /// 費用・収益の勘定科目）の明細を2行以上持たないことを検証する。損益勘定の
+    /// 明細を持たない記帳（経過勘定の残高を現金で精算する仕訳など）では、参照は
+    /// その記帳がどの基準に関するものかを示す説明として働く。
     ///
     /// # Errors
     ///
@@ -167,7 +170,7 @@ impl Ledger {
     /// [`LedgerError::CommitTimeRegression`] を、基準への記帳の参照が基準に
     /// 解決できない場合に [`LedgerError::UnresolvedBasis`] ・
     /// [`LedgerError::BasisNotFound`] を、基準に対応する損益勘定の明細が
-    /// ちょうど1行でない場合に [`LedgerError::ProfitAndLossLineMismatch`]
+    /// 2行以上ある場合に [`LedgerError::ProfitAndLossLineMismatch`]
     /// を返す。いずれの場合もその仕訳は記録されない。
     pub fn append(
         &mut self,
@@ -256,6 +259,14 @@ impl Ledger {
         &self.records
     }
 
+    /// 現在の末尾までの台帳のスナップショットを作成する。
+    ///
+    /// 作成した時点までの全レコードの不変な複製を返す。作成は台帳を変更
+    /// しない。
+    pub fn snapshot(&self) -> LedgerSnapshot {
+        LedgerSnapshot::of_records(self.records.clone())
+    }
+
     /// 追記する仕訳の基準への記帳の参照を検証し、最初に満たさないものを返す。
     ///
     /// 台帳はレコードを先頭から走査して参照先を探す。
@@ -279,7 +290,7 @@ impl Ledger {
                 .filter(|line| line.account_id() == profit_and_loss_account)
                 .count();
 
-            if line_count != 1 {
+            if line_count > 1 {
                 return Some(LedgerError::ProfitAndLossLineMismatch {
                     record_hash: basis.record_hash(),
                     position: basis.position(),
@@ -319,21 +330,80 @@ impl Ledger {
     }
 }
 
+use crate::{Closing, ClosingBasis, ClosingErrors, ClosingPlan, ClosingRelease};
+impl Ledger {
+    pub(crate) fn from_snapshot(snapshot: &LedgerSnapshot) -> Self {
+        Self {
+            records: snapshot.records().to_vec(),
+        }
+    }
+
+    /// 決算整理仕訳を一括検証して追記する。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use periodless_core::*;
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut ledger = Ledger::new();
+    /// let equipment = AccountId::new(0x1000_3F00_0018_0000)?;
+    /// let cash = AccountId::new(0x1000_FFFF_0001_0000)?;
+    /// let cost = Amount::from_yen(240_000)?;
+    /// let basis = FixedAssetBasis::new(equipment, CalendarDate::new(2026, 7, 1)?, 24);
+    /// ledger.append(JournalEntry::builder()
+    ///     .transacted_at(TransactionAt::parse_rfc3339("2026-07-01T00:00:00Z")?)
+    ///     .committed_at(CommittedAt::parse_rfc3339("2026-07-01T00:00:00Z")?)
+    ///     .debit(equipment, cost).credit(cash, cost)
+    ///     .supplement(Supplement::FixedAssetBasis(basis)).build()?)?;
+    /// let release = ledger.close(Closing::new()
+    ///     .closing_on(CalendarDate::new(2026, 12, 31)?)
+    ///     .transacted_at(TransactionAt::parse_rfc3339("2026-12-31T00:00:00Z")?)
+    ///     .committed_at(CommittedAt::parse_rfc3339("2027-01-10T00:00:00Z")?))?;
+    /// assert_eq!(release.records.len(), 1);
+    /// assert_eq!(release.tip, ledger.snapshot().tip());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn close(&mut self, closing: Closing) -> Result<ClosingRelease, ClosingErrors> {
+        let basis = ClosingBasis::of(&self.snapshot())?;
+        let ClosingPlan {
+            closing_on,
+            before,
+            after,
+            records,
+        } = basis.plan(closing)?;
+        let tip = records.last().map_or(basis.tip(), |r| *r.record_hash());
+        self.records.extend_from_slice(&records);
+        Ok(ClosingRelease {
+            closing_on,
+            before,
+            after,
+            records,
+            tip,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::account_id::AccountId;
     use crate::amount::Amount;
     use crate::supplement::{
-        AccrualBasis, BasisPosting, BasisReference, PeriodLength, RecognitionSchedule, Supplement,
+        AccrualBasis, AccrualConvention, BasisPosting, BasisReference, PeriodLength,
+        RecognitionSchedule, Supplement,
     };
-    use crate::{CalendarDate, CommittedAt, TransactionAt};
+    use crate::{CalendarDate, CommittedAt, Rate, TransactionAt};
 
     const 現金: u64 = 0x1000_FFFF_0001_0000;
     const 売上: u64 = 0x5000_0000_0001_0000;
     const 雑収入: u64 = 0x5000_0000_0002_0000;
     const 支払保険料: u64 = 0x4000_0000_000B_0000;
     const 前払費用: u64 = 0x1000_9F00_000C_0000;
+    const 普通預金: u64 = 0x1000_FE00_0003_0000;
+    const 借入金: u64 = 0x2000_CF00_0005_0000;
+    const 未払費用: u64 = 0x2000_AF00_0008_0000;
+    const 支払利息: u64 = 0x4000_0000_0012_0000;
 
     fn 仕訳(
         transaction_at: &str,
@@ -691,30 +761,49 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn 基準に対応する損益勘定を欠く仕訳の拒否() -> Result<(), Box<dyn std::error::Error>> {
-        let mut ledger = Ledger::new();
-        let 支払 = ledger.append(保険料の支払()?)?;
+    fn 借入() -> Result<ValidatedJournalEntry, Box<dyn std::error::Error>> {
+        基準付きの仕訳(
+            "2026-04-01T02:20:00Z",
+            vec![(普通預金, 1_000_000)],
+            vec![(借入金, 1_000_000)],
+            vec![Supplement::AccrualBasis(AccrualBasis::new(
+                AccountId::new(未払費用)?,
+                AccountId::new(支払利息)?,
+                RecognitionSchedule::Interest {
+                    principal: Amount::from_yen(1_000_000)?,
+                    annual_rate: Rate::new(6, 100)?,
+                    start_on: CalendarDate::parse("2026-04-01")?,
+                    convention: AccrualConvention::ByMonths,
+                },
+            ))],
+        )
+    }
 
-        let 損益勘定を欠く = 基準付きの仕訳(
-            "2027-01-05T02:20:00Z",
-            vec![(前払費用, 60_000)],
+    #[test]
+    fn 基準に対応する損益勘定を持たない記帳の受理() -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        let 融資 = ledger.append(借入()?)?;
+
+        let 未払費用の支払 = 基準付きの仕訳(
+            "2027-05-10T02:20:00Z",
+            vec![(未払費用, 60_000)],
             vec![(現金, 60_000)],
             vec![Supplement::BasisPosting(BasisPosting::new(
-                BasisReference::new(*支払.record_hash(), 0),
+                BasisReference::new(*融資.record_hash(), 0),
             ))],
         )?;
 
-        assert_eq!(
-            ledger.append(損益勘定を欠く),
-            Err(LedgerError::ProfitAndLossLineMismatch {
-                record_hash: *支払.record_hash(),
-                position: 0,
-                account_id: AccountId::new(支払保険料)?,
-                line_count: 0,
-            })
-        );
-        assert_eq!(ledger.records().len(), 1);
+        assert!(ledger.append(未払費用の支払).is_ok());
+        assert_eq!(ledger.records().len(), 2);
+        assert!(ledger.verify().is_ok());
+
+        Ok(())
+    }
+
+    #[test]
+    fn 基準に対応する損益勘定が両側にある仕訳の拒否() -> Result<(), Box<dyn std::error::Error>> {
+        let mut ledger = Ledger::new();
+        let 支払 = ledger.append(保険料の支払()?)?;
 
         let 両側にある = 基準付きの仕訳(
             "2027-01-05T02:20:00Z",
