@@ -29,9 +29,10 @@ const REVENUE_CATEGORY: u64 = 0b0101;
 /// 附随情報。仕訳に付与する構造化された付帯情報。
 ///
 /// 決算整理の算定の基になる2種の基準（固定資産の償却の基準・経過勘定項目の
-/// 認識の基準）と、既存の基準への記帳を示す参照からなる。付与した順に保持
-/// され、列内の位置は基準への記帳の参照の識別子になる。附随情報は仕訳の
-/// 構成要素であり、等価性・ハッシュ・レコードハッシュに反映される。
+/// 認識の基準）、既存の基準への記帳を示す参照、自動算定した決算整理仕訳の
+/// 根拠からなる。付与した順に保持され、列内の位置は基準への記帳の参照の
+/// 識別子になる。附随情報は仕訳の構成要素であり、等価性・ハッシュ・
+/// レコードハッシュに反映される。
 ///
 /// # Examples
 ///
@@ -105,6 +106,99 @@ pub enum Supplement {
     AccrualBasis(AccrualBasis),
     /// 基準への記帳の参照。
     BasisPosting(BasisPosting),
+    /// 決算整理の根拠。
+    ClosingAdjustmentBasis(ClosingAdjustmentBasis),
+}
+
+/// 決算整理の根拠。自動算定した決算整理仕訳に付与し、整理の種類と期末日を
+/// 保持する。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClosingAdjustmentBasis {
+    kind: ClosingAdjustmentKind,
+    closing_on: CalendarDate,
+}
+
+impl ClosingAdjustmentBasis {
+    /// 整理の種類と期末日から決算整理の根拠を作る。
+    pub fn new(kind: ClosingAdjustmentKind, closing_on: CalendarDate) -> Self {
+        Self { kind, closing_on }
+    }
+
+    /// 整理の種類。
+    pub fn kind(&self) -> ClosingAdjustmentKind {
+        self.kind
+    }
+
+    /// 期末日。
+    pub fn closing_on(&self) -> CalendarDate {
+        self.closing_on
+    }
+}
+
+/// 決算整理の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ClosingAdjustmentKind {
+    /// 当座借越の振替。
+    BankOverdraftTransfer,
+    /// 期首商品棚卸高の振替。
+    OpeningMerchandiseTransfer,
+    /// 期末商品棚卸高の記入。
+    ClosingMerchandiseInventory,
+    /// 貸倒見積。
+    DoubtfulAccountsEstimate,
+    /// 減価償却。
+    Depreciation,
+    /// 貯蔵品棚卸。
+    SuppliesInventory,
+    /// 経過勘定の整理。
+    AccrualAdjustment,
+    /// 現金過不足の整理。
+    CashOverAndShortDisposal,
+    /// 法人税等の計上。
+    IncomeTaxesAccrual,
+    /// 仮払法人税等の切崩し。
+    PrepaidIncomeTaxesConsumption,
+    /// 消費税の確定。
+    ConsumptionTaxDetermination,
+}
+
+impl ClosingAdjustmentKind {
+    /// レコードハッシュの preimage に書き出す種類のタグ。
+    fn tag(self) -> u32 {
+        match self {
+            ClosingAdjustmentKind::BankOverdraftTransfer => 1,
+            ClosingAdjustmentKind::OpeningMerchandiseTransfer => 2,
+            ClosingAdjustmentKind::ClosingMerchandiseInventory => 3,
+            ClosingAdjustmentKind::DoubtfulAccountsEstimate => 4,
+            ClosingAdjustmentKind::Depreciation => 5,
+            ClosingAdjustmentKind::SuppliesInventory => 6,
+            ClosingAdjustmentKind::AccrualAdjustment => 7,
+            ClosingAdjustmentKind::CashOverAndShortDisposal => 8,
+            ClosingAdjustmentKind::IncomeTaxesAccrual => 9,
+            ClosingAdjustmentKind::PrepaidIncomeTaxesConsumption => 10,
+            ClosingAdjustmentKind::ConsumptionTaxDetermination => 11,
+        }
+    }
+}
+
+impl Display for ClosingAdjustmentKind {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FormatResult {
+        let name = match self {
+            ClosingAdjustmentKind::BankOverdraftTransfer => "当座借越の振替",
+            ClosingAdjustmentKind::OpeningMerchandiseTransfer => "期首商品棚卸高の振替",
+            ClosingAdjustmentKind::ClosingMerchandiseInventory => "期末商品棚卸高の記入",
+            ClosingAdjustmentKind::DoubtfulAccountsEstimate => "貸倒見積",
+            ClosingAdjustmentKind::Depreciation => "減価償却",
+            ClosingAdjustmentKind::SuppliesInventory => "貯蔵品棚卸",
+            ClosingAdjustmentKind::AccrualAdjustment => "経過勘定の整理",
+            ClosingAdjustmentKind::CashOverAndShortDisposal => "現金過不足の整理",
+            ClosingAdjustmentKind::IncomeTaxesAccrual => "法人税等の計上",
+            ClosingAdjustmentKind::PrepaidIncomeTaxesConsumption => "仮払法人税等の切崩し",
+            ClosingAdjustmentKind::ConsumptionTaxDetermination => "消費税の確定",
+        };
+
+        formatter.write_str(name)
+    }
 }
 
 /// 固定資産の償却の基準。
@@ -317,12 +411,13 @@ impl BasisReference {
 
 impl Supplement {
     /// 基準に対応する損益勘定。固定資産の償却の基準では減価償却費、経過勘定項目の
-    /// 認識の基準では対応する費用・収益の勘定科目。基準への記帳の参照にはない。
+    /// 認識の基準では対応する費用・収益の勘定科目。基準への記帳の参照と決算整理の
+    /// 根拠にはない。
     pub(crate) fn profit_and_loss_account(&self) -> Option<AccountId> {
         match self {
             Supplement::FixedAssetBasis(_) => AccountId::new(DEPRECIATION_EXPENSES).ok(),
             Supplement::AccrualBasis(basis) => Some(basis.counterpart_account()),
-            Supplement::BasisPosting(_) => None,
+            Supplement::BasisPosting(_) | Supplement::ClosingAdjustmentBasis(_) => None,
         }
     }
 
@@ -348,6 +443,11 @@ impl Supplement {
                 bytes.extend_from_slice(&BASIS_POSTING_TAG.to_be_bytes());
                 bytes.extend_from_slice(posting.basis.record_hash.as_bytes());
                 bytes.extend_from_slice(&posting.basis.position.to_be_bytes());
+            }
+            Supplement::ClosingAdjustmentBasis(basis) => {
+                bytes.extend_from_slice(&CLOSING_ADJUSTMENT_BASIS_TAG.to_be_bytes());
+                bytes.extend_from_slice(&basis.kind.tag().to_be_bytes());
+                basis.closing_on.extend_preimage(bytes);
             }
         }
     }
@@ -416,6 +516,7 @@ impl AccrualConvention {
 const FIXED_ASSET_BASIS_TAG: u32 = 1;
 const ACCRUAL_BASIS_TAG: u32 = 2;
 const BASIS_POSTING_TAG: u32 = 3;
+const CLOSING_ADJUSTMENT_BASIS_TAG: u32 = 4;
 const EVENLY_OVER_PERIOD_TAG: u32 = 1;
 const INTEREST_TAG: u32 = 2;
 const FIXED_TAG: u32 = 3;
@@ -568,7 +669,7 @@ pub(crate) fn collect_supplement_violations(
             Supplement::AccrualBasis(basis) => {
                 collect_accrual_violations(basis, position, errors);
             }
-            Supplement::BasisPosting(_) => {}
+            Supplement::BasisPosting(_) | Supplement::ClosingAdjustmentBasis(_) => {}
         }
     }
 
@@ -689,7 +790,7 @@ fn collect_accrual_violations(
     collect_schedule_violations(basis.schedule(), position, errors);
 }
 
-fn accrual_account_expects_expense(account_id: AccountId) -> Option<bool> {
+pub(crate) fn accrual_account_expects_expense(account_id: AccountId) -> Option<bool> {
     match account_id.as_u64() {
         PREPAID_EXPENSES | ACCRUED_EXPENSES => Some(true),
         UNEARNED_REVENUES | ACCRUED_REVENUES => Some(false),

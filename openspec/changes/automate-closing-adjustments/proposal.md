@@ -23,6 +23,8 @@
 - **違反**:
   パラメータの省略（処理が不明）、算定の対象となる勘定科目への説明のない記帳、決算後に残ってはならない科目の残高などを、検出したすべて報告する。
 - 附随情報に**決算整理の根拠**（整理の種類と期末日）を追加し、自動算定した仕訳に付与する。
+- **基準への記帳の参照の追記時検証の緩和**:
+  参照を持つ仕訳は、対応する損益勘定の明細が0行または1行であれば追記を受理する（2行以上だけ拒否する）。経過勘定からの支払など、損益を経由しない記帳を参照で説明できるようにする。
 - 基本用語対訳表（`CONTRIBUTING.md`）を更新する。
 - 範囲外:
   損益計算書・貸借対照表と表示科目への対応（売上原価など）、決算振替仕訳、再振替仕訳、附随情報や決算の
@@ -40,20 +42,24 @@
 
 ### Modified Capabilities
 
-- `journal-entry-supplement`: 附随情報の種類に決算整理の根拠を追加する
+- `journal-entry-supplement`:
+  附随情報の種類に決算整理の根拠を追加し、基準への記帳の参照を持つ仕訳の追記時検証を緩める（損益勘定の明細が0行の記帳を受理する）
 - `account-terminology`:
   基本ドメイン概念の標準対訳へ台帳のスナップショット・決算リリース・決算・決算の基準を追加する
 
 ## Impact
 
-- 前提: `add-journal-entry-supplements` が先に実装・アーカイブされていること。
+- 前提:
+  `add-journal-entry-supplements`（#43）がアーカイブされていること。本変更には、そのアーカイブ（デルタ仕様の
+  `openspec/specs/` への反映と、変更フォルダの `openspec/changes/archive/`
+  への移動）を含む。
 - `crates/periodless-core/src/ledger_snapshot.rs`（新規）:
   台帳のスナップショット
 - `crates/periodless-core/src/trial_balance.rs`（新規）: 残高試算表
 - `crates/periodless-core/src/closing/`（新規）:
   決算・決算の基準・決算リリース・違反、各整理の算定、暦演算と按分計算
 - `crates/periodless-core/src/ledger.rs`:
-  決算リリースを作成する操作、スナップショットの作成
+  決算リリースを作成する操作、スナップショットの作成、基準への記帳の参照の追記時検証の緩和
 - `crates/periodless-core/src/calendar_date.rs`: 暦月数・日数の計算
 - `crates/periodless-core/src/supplement.rs`: 決算整理の根拠
 - `CONTRIBUTING.md`
